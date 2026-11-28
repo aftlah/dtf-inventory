@@ -48,8 +48,26 @@ export function sendDiscord(db, payload) {
 }
 
 /** Log absensi ke channel absensi (ATTENDANCE_DISCORD_WEBHOOK_URL). Bentuk payload sama dengan sendDiscord. */
-export function sendAttendanceDiscord(db, payload) {
-  deliver(ATTENDANCE_URL, 'DTF Inventory · Absensi', db, payload, true)
+export function sendAttendanceDiscord(db, payload, opts) {
+  deliver(ATTENDANCE_URL, 'DTF Inventory · Absensi', db, payload, true, opts)
+}
+
+/** Hapus satu pesan log absensi yang pernah dikirim (id dari Discord). Dikirim setelah commit bila `db` transaksi. */
+export function removeAttendanceMessage(db, messageId) {
+  if (!ATTENDANCE_URL || !messageId) return
+  const run = () => deleteMessage(messageId)
+  if (db?.afterCommit) db.afterCommit(run)
+  else void run()
+}
+
+async function deleteMessage(messageId) {
+  try {
+    const res = await fetch(`${ATTENDANCE_URL}/messages/${encodeURIComponent(messageId)}`, { method: 'DELETE' })
+    // 404 = pesan sudah dihapus manual: tidak apa-apa.
+    if (!res.ok && res.status !== 404) console.error(`Discord: gagal menghapus pesan lama, HTTP ${res.status}`)
+  } catch (e) {
+    console.error('Discord: gagal menghapus pesan lama:', e.message)
+  }
 }
 
 /**
@@ -104,7 +122,8 @@ function dayDivider(footerText) {
   }
 }
 
-function deliver(url, footerText, db, { kind, title, body, description, link, fields }, withDayDivider = false) {
+// opts (khusus absensi): { replace: id pesan lama yang dihapus lebih dulu, save: async (id) => ... dipanggil dengan id pesan baru }.
+function deliver(url, footerText, db, { kind, title, body, description, link, fields, image }, withDayDivider = false, opts = {}) {
   if (!url) return
   const style = STYLE[kind] ?? DEFAULT_STYLE
   const embed = {
@@ -125,14 +144,26 @@ function deliver(url, footerText, db, { kind, title, body, description, link, fi
   // Judul bisa diklik bila APP_URL diisi (mis. https://dtf-inventory.aftlah.my.id).
   if (APP_URL && link) embed.url = APP_URL.replace(/\/+$/, '') + link
 
-  const post = async (e) => {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ embeds: [e], allowed_mentions: { parse: [] } }),
-    })
+  const post = async (e, img) => {
+    const payload = { embeds: [e], allowed_mentions: { parse: [] } }
+    let res
+    if (img) {
+      // Foto (Buffer JPEG) dilampirkan dan ditampilkan di dalam embed lewat attachment://.
+      e.image = { url: 'attachment://absen.jpg' }
+      const form = new FormData()
+      form.append('payload_json', JSON.stringify(payload))
+      form.append('files[0]', new Blob([img], { type: 'image/jpeg' }), 'absen.jpg')
+      res = await fetch(`${url}?wait=true`, { method: 'POST', body: form })
+    } else {
+      res = await fetch(`${url}?wait=true`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+    }
     // Discord menolak (webhook dihapus/salah = 401/404, terlalu sering = 429) tidak melempar error; catat supaya terlihat di log.
-    if (!res.ok) console.error(`Discord: ditolak HTTP ${res.status} (${footerText}) ${(await res.text().catch(() => '')).slice(0, 200)}`)
+    if (!res.ok) {
+      console.error(`Discord: ditolak HTTP ${res.status} (${footerText}) ${(await res.text().catch(() => '')).slice(0, 200)}`)
+      return null
+    }
+    // ?wait=true membuat Discord mengembalikan pesan yang dibuat; id-nya dipakai untuk menghapusnya nanti.
+    return (await res.json().catch(() => null))?.id ?? null
   }
   const run = async () => {
     try {
@@ -143,7 +174,9 @@ function deliver(url, footerText, db, { kind, title, body, description, link, fi
           await post(dayDivider(footerText)) // tunggu, agar urutan di channel: pemisah dulu, baru log
         }
       }
-      await post(embed)
+      if (opts.replace) await deleteMessage(opts.replace) // pesan lama untuk catatan yang sama dihapus, agar channel tidak penuh
+      const id = await post(embed, image)
+      if (id && opts.save) await opts.save(id)
     } catch (e) {
       console.error('Discord:', e.message)
     }

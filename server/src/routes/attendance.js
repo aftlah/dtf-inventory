@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { pool, query, withTx } from '../db.js'
 import { audit } from '../audit.js'
 import { isStaff, requireStaff } from '../auth.js'
-import { sendAttendanceDiscord } from '../notify.js'
+import { removeAttendanceMessage, sendAttendanceDiscord } from '../notify.js'
 import { HttpError, str, wrap } from '../util.js'
 
 // Absensi harian. Semua akun mengisi absennya sendiri (hadir hari ini, atau izin untuk hari ini/ke depan);
@@ -97,6 +97,10 @@ const UPSERT = `INSERT INTO attendance_daily (user_id, day, status, note, marked
                   status = VALUES(status), note = VALUES(note),
                   marked_by_name = VALUES(marked_by_name), marked_by_staff = VALUES(marked_by_staff)`
 
+// Simpan id pesan Discord pada catatannya, supaya pesan itu bisa diganti/dihapus saat catatan berubah.
+const saveMessageId = (userId, day) => (id) =>
+  pool.query('UPDATE attendance_daily SET discord_message_id = ? WHERE user_id = ? AND day = ?', [id, userId, day])
+
 /* ---------- Absen sendiri ---------- */
 
 // day kosong = hari ini. Hadir hanya untuk hari ini dan WAJIB menyertakan foto (photo + thumb, base64 JPEG);
@@ -115,7 +119,7 @@ attendanceRouter.post(
       throw new HttpError(400, `Izin hanya bisa diajukan maksimal ${MAX_AHEAD_DAYS} hari ke depan.`)
     await withTx(async (conn) => {
       const [[existing]] = await conn.query(
-        'SELECT status, note, marked_by_staff, (photo IS NOT NULL) AS has_photo FROM attendance_daily WHERE user_id = ? AND day = ? FOR UPDATE',
+        'SELECT status, note, marked_by_staff, discord_message_id, (photo IS NOT NULL) AS has_photo FROM attendance_daily WHERE user_id = ? AND day = ? FOR UPDATE',
         [req.user.id, day],
       )
       if (existing?.marked_by_staff)
@@ -136,20 +140,16 @@ attendanceRouter.post(
           kind: 'attendance_present',
           title: existing?.status === 'present' ? `${req.user.name} mengganti foto absen` : `${req.user.name} masuk kota`,
           link: '/attendance',
-          fields: [
-            ...who,
-            { name: 'Waktu', value: fmtClock(), inline: true },
-            { name: 'Tanggal', value: fmtDay(day) },
-            { name: 'Foto', value: 'Terlampir. Lihat di aplikasi: Absensi → Siapa masuk kota.' },
-          ],
-        })
+          image: photo.photo, // foto absen ikut dikirim ke Discord (tampil di dalam pesan)
+          fields: [...who, { name: 'Waktu', value: fmtClock(), inline: true }, { name: 'Tanggal', value: fmtDay(day) }],
+        }, { replace: existing?.discord_message_id, save: saveMessageId(req.user.id, day) })
       else if (status === 'excused' && !(existing?.status === 'excused' && existing.note === note))
         sendAttendanceDiscord(conn, {
           kind: 'attendance_excused',
           title: `${req.user.name} izin`,
           link: '/attendance',
           fields: [...who, { name: 'Tanggal izin', value: fmtDay(day) }, { name: 'Keterangan', value: note }],
-        })
+        }, { replace: existing?.discord_message_id, save: saveMessageId(req.user.id, day) })
     })
     if (Date.now() - lastPurge > PURGE_EVERY_MS)
       void purgeOldPhotos().catch((e) => console.error('Gagal membersihkan foto lama:', e.message))
@@ -292,20 +292,13 @@ attendanceRouter.put(
       const [[user]] = await conn.query('SELECT id, name FROM users WHERE id = ?', [req.params.userId])
       if (!user) throw new HttpError(404, 'Pengguna tidak ditemukan')
       const label = `${day} · ${user.name}`
+      const [[old]] = await conn.query('SELECT discord_message_id FROM attendance_daily WHERE user_id = ? AND day = ? FOR UPDATE', [user.id, day])
       if (clear) {
         const [r] = await conn.query('DELETE FROM attendance_daily WHERE user_id = ? AND day = ?', [user.id, day])
         if (r.affectedRows) {
           await audit(req.user, { entity: 'attendance', id: user.id, label, action: 'clear', details: { dicatat_untuk: user.name } }, conn)
-          sendAttendanceDiscord(conn, {
-            kind: 'attendance_clear',
-            title: `Catatan absensi ${user.name} dihapus`,
-            link: '/attendance',
-            fields: [
-              { name: 'Akun', value: user.name, inline: true },
-              { name: 'Tanggal', value: fmtDay(day), inline: true },
-              { name: 'Dihapus oleh', value: req.user.name, inline: true },
-            ],
-          })
+          // Tidak ada pesan "dihapus": pesan lama untuk catatan ini cukup dihilangkan dari Discord supaya channel tidak penuh.
+          removeAttendanceMessage(conn, old?.discord_message_id)
         }
         return
       }
@@ -321,7 +314,7 @@ attendanceRouter.put(
           ...(parsed.note ? [{ name: 'Keterangan', value: parsed.note }] : []),
           { name: 'Dicatat oleh', value: req.user.name, inline: true },
         ],
-      })
+      }, { replace: old?.discord_message_id, save: saveMessageId(user.id, day) })
       await audit(
         req.user,
         {

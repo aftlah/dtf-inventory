@@ -32,6 +32,7 @@ export const COLUMNS = [
   ['items', 'max_buy_highrank', 'INT UNSIGNED NULL'],
   ['attendance_daily', 'photo', 'MEDIUMBLOB NULL'],
   ['attendance_daily', 'photo_thumb', 'MEDIUMBLOB NULL'],
+  ['attendance_daily', 'discord_message_id', 'VARCHAR(32) NULL'],
 ]
 
 export const TABLES = [
