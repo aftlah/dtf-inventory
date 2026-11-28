@@ -276,6 +276,19 @@ function FocusedAttendanceView() {
 
 /* ---------- Staff: siapa yang masuk kota ---------- */
 
+function initials(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean)
+  return ((parts[0]?.[0] ?? '?') + (parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? '') : '')).toUpperCase()
+}
+
+/** Warna kecil untuk label role di daftar. */
+function roleChip(role: string) {
+  if (role === 'admin' || role === 'staff') return 'bg-primary/15 text-primary'
+  if (role === 'holly' || role === 'hangaround') return 'bg-violet-500/15 text-violet-300'
+  if (role === 'highrank') return 'bg-sky-500/15 text-sky-300'
+  return 'bg-muted text-muted-foreground'
+}
+
 function DayRosterView() {
   const toast = useToast()
   const overview = useAsync(() => api<AttendanceDays>('/attendance/days?limit=14'), [])
@@ -283,6 +296,7 @@ function DayRosterView() {
   const day = picked ?? overview.data?.today ?? null
   const roster = useAsync(() => (day ? api<AttendanceDay>(`/attendance/day/${day}`) : Promise.resolve(null)), [day])
   const [search, setSearch] = useState('')
+  const [filter, setFilter] = useState<'all' | 'present' | 'excused' | 'none'>('all')
   const [busyId, setBusyId] = useState<number | null>(null)
   const [izin, setIzin] = useState<AttendancePerson | null>(null)
 
@@ -309,7 +323,11 @@ function DayRosterView() {
   const { today, days } = overview.data
   const data = roster.data
   const q = search.trim().toLowerCase()
-  const people = (data?.people ?? []).filter((p) => !q || p.name.toLowerCase().includes(q) || p.username.includes(q))
+  const people = (data?.people ?? []).filter(
+    (p) =>
+      (!q || p.name.toLowerCase().includes(q) || p.username.includes(q)) &&
+      (filter === 'all' || (filter === 'none' ? p.status === null : p.status === filter)),
+  )
 
   return (
     <div className="flex flex-col gap-4">
@@ -356,27 +374,50 @@ function DayRosterView() {
         </CardContent>
       </Card>
 
-      {/* Ringkasan hari terpilih */}
+      {/* Ringkasan hari terpilih: sekaligus filter (klik untuk menyaring daftar) */}
       {data ? (
-        <div className="grid grid-cols-3 gap-3">
-          <div className="rounded-xl border border-border bg-card px-4 py-3">
-            <p className="text-xs text-muted-foreground">Masuk kota</p>
-            <p className="text-2xl font-bold text-emerald-300 tabular-nums">{formatNumber(data.counts.present)}</p>
-          </div>
-          <div className="rounded-xl border border-border bg-card px-4 py-3">
-            <p className="text-xs text-muted-foreground">Izin</p>
-            <p className="text-2xl font-bold text-amber-300 tabular-nums">{formatNumber(data.counts.excused)}</p>
-          </div>
-          <div className="rounded-xl border border-border bg-card px-4 py-3">
-            <p className="text-xs text-muted-foreground">{data.state === 'past' ? (data.tracked ? 'Tidak hadir' : 'Tanpa catatan') : 'Belum mengisi'}</p>
-            <p className={cn('text-2xl font-bold tabular-nums', data.state === 'past' && data.tracked && 'text-destructive')}>{formatNumber(data.counts.none)}</p>
-          </div>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label="Saring daftar">
+          {(
+            [
+              { key: 'all', label: 'Semua akun', value: data.people.length, tone: 'text-foreground', ring: 'border-primary/50 bg-primary/10' },
+              { key: 'present', label: 'Masuk kota', value: data.counts.present, tone: 'text-emerald-300', ring: 'border-emerald-500/50 bg-emerald-500/10' },
+              { key: 'excused', label: 'Izin', value: data.counts.excused, tone: 'text-amber-300', ring: 'border-amber-500/50 bg-amber-500/10' },
+              {
+                key: 'none',
+                label: data.state === 'past' ? (data.tracked ? 'Tidak hadir' : 'Tanpa catatan') : 'Belum mengisi',
+                value: data.counts.none,
+                tone: data.state === 'past' && data.tracked ? 'text-destructive' : 'text-foreground',
+                ring: 'border-border bg-muted/40',
+              },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              onClick={() => setFilter(t.key)}
+              aria-pressed={filter === t.key}
+              className={cn(
+                'rounded-xl border px-4 py-3 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                filter === t.key ? t.ring : 'border-border bg-card hover:bg-muted/40',
+              )}
+            >
+              <p className="text-xs text-muted-foreground">{t.label}</p>
+              <p className={cn('text-2xl font-bold tabular-nums', t.tone)}>{formatNumber(t.value)}</p>
+            </button>
+          ))}
         </div>
       ) : null}
 
-      <div className="relative">
-        <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-        <Input className="pl-8" placeholder="Cari nama…" aria-label="Cari nama" value={search} onChange={(e) => setSearch(e.target.value)} />
+      <div className="flex items-center gap-3">
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+          <Input className="pl-8" placeholder="Cari nama atau username…" aria-label="Cari nama" value={search} onChange={(e) => setSearch(e.target.value)} />
+        </div>
+        {data ? (
+          <p className="shrink-0 text-xs text-muted-foreground tabular-nums">
+            {people.length} dari {data.people.length}
+          </p>
+        ) : null}
       </div>
 
       {roster.error ? (
@@ -386,58 +427,77 @@ function DayRosterView() {
       ) : people.length === 0 ? (
         <EmptyState text="Tidak ada yang cocok" />
       ) : (
-        <ul className={cn('divide-y divide-border/60 overflow-hidden rounded-xl border border-border bg-card', roster.loading && 'opacity-60')}>
-          {people.map((p) => (
-            <li key={p.user_id} className="flex flex-col gap-2 px-3 py-2.5 text-sm sm:px-4">
-              <div className="flex items-start gap-3">
-                {p.has_photo && p.record_id ? (
-                  <PhotoThumb
-                    id={p.record_id}
-                    title={p.name}
-                    subtitle={`${formatDayLong(data.day)}${p.checked_at ? ` · ${formatClock(p.checked_at)} WIB` : ''}`}
-                  />
-                ) : null}
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-medium">{p.name}</p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    @{p.username} · {p.role}
-                  </p>
+        <ul className={cn('grid gap-2 lg:grid-cols-2', roster.loading && 'opacity-60')}>
+          {people.map((p) => {
+            const status = p.status ?? (data.state === 'past' && data.tracked ? 'absent' : null)
+            const accent =
+              p.status === 'present' ? 'border-l-emerald-500' : p.status === 'excused' ? 'border-l-amber-500' : status === 'absent' ? 'border-l-destructive' : 'border-l-border'
+            return (
+              <li key={p.user_id} className={cn('flex flex-col gap-2.5 rounded-xl border border-l-4 border-border bg-card p-3 text-sm', accent)}>
+                <div className="flex items-start gap-3">
+                  {p.has_photo && p.record_id ? (
+                    <PhotoThumb
+                      id={p.record_id}
+                      title={p.name}
+                      subtitle={`${formatDayLong(data.day)}${p.checked_at ? ` · ${formatClock(p.checked_at)} WIB` : ''}`}
+                      className="size-12"
+                    />
+                  ) : (
+                    <span
+                      aria-hidden
+                      className={cn(
+                        'flex size-12 shrink-0 items-center justify-center rounded-lg text-sm font-semibold',
+                        p.status === 'present' ? 'bg-emerald-500/15 text-emerald-300' : p.status === 'excused' ? 'bg-amber-500/15 text-amber-300' : 'bg-muted text-muted-foreground',
+                      )}
+                    >
+                      {initials(p.name)}
+                    </span>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <p className="truncate font-semibold">{p.name}</p>
+                      <span className={cn('rounded px-1.5 py-px text-[10px] font-medium tracking-wide uppercase', roleChip(p.role))}>{p.role}</span>
+                    </div>
+                    <p className="truncate text-xs text-muted-foreground">@{p.username}</p>
+                    {p.status ? (
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {p.checked_at ? `${formatClock(p.checked_at)} WIB · ` : ''}
+                        {p.marked_by_staff ? `dicatat staff (${p.marked_by_name})` : 'mengisi sendiri'}
+                        {p.status === 'present' && !p.has_photo ? ' · tanpa foto' : ''}
+                      </p>
+                    ) : null}
+                    {p.note ? <p className="mt-1 line-clamp-2 text-xs text-foreground/80">“{p.note}”</p> : null}
+                  </div>
+                  <div className="shrink-0">
+                    {p.status ? (
+                      <ToneBadge tone={statusTone[p.status]}>{p.status === 'present' ? 'Masuk kota' : 'Izin'}</ToneBadge>
+                    ) : status === 'absent' ? (
+                      <ToneBadge tone="bad">Tidak hadir</ToneBadge>
+                    ) : data.state === 'past' ? (
+                      <ToneBadge>Tanpa catatan</ToneBadge>
+                    ) : (
+                      <ToneBadge>Belum mengisi</ToneBadge>
+                    )}
+                  </div>
                 </div>
-                {p.status ? (
-                  <ToneBadge tone={statusTone[p.status]}>{p.status === 'present' ? 'Masuk kota' : 'Izin'}</ToneBadge>
-                ) : data.state === 'past' && data.tracked ? (
-                  <ToneBadge tone="bad">Tidak hadir</ToneBadge>
-                ) : data.state === 'past' ? (
-                  <ToneBadge>Tanpa catatan</ToneBadge>
-                ) : (
-                  <ToneBadge>Belum mengisi</ToneBadge>
-                )}
-              </div>
-              {p.status ? (
-                <p className="text-xs text-muted-foreground">
-                  {p.note ? `Keterangan: ${p.note} · ` : ''}
-                  {p.marked_by_staff ? `Dicatat staff (${p.marked_by_name})` : 'Mengisi sendiri'}
-                  {p.checked_at ? ` · ${formatClock(p.checked_at)} WIB` : ''}
-                  {p.status === 'present' && !p.has_photo ? ' · tanpa foto' : ''}
-                </p>
-              ) : null}
-              <div className="flex flex-wrap gap-1.5">
-                {data.state !== 'future' ? (
-                  <Button size="sm" variant={p.status === 'present' ? 'secondary' : 'outline'} disabled={busyId !== null} onClick={() => mark(p, { status: 'present' })}>
-                    {busyId === p.user_id ? <Loader2 className="animate-spin" /> : <Check />} Hadir
+                <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2.5">
+                  {data.state !== 'future' ? (
+                    <Button size="sm" variant={p.status === 'present' ? 'secondary' : 'outline'} disabled={busyId !== null} onClick={() => mark(p, { status: 'present' })}>
+                      {busyId === p.user_id ? <Loader2 className="animate-spin" /> : <Check />} Hadir
+                    </Button>
+                  ) : null}
+                  <Button size="sm" variant={p.status === 'excused' ? 'secondary' : 'outline'} disabled={busyId !== null} onClick={() => setIzin(p)}>
+                    <CalendarPlus /> Izin
                   </Button>
-                ) : null}
-                <Button size="sm" variant={p.status === 'excused' ? 'secondary' : 'outline'} disabled={busyId !== null} onClick={() => setIzin(p)}>
-                  Izin…
-                </Button>
-                {p.status ? (
-                  <Button size="sm" variant="ghost" className="text-muted-foreground" disabled={busyId !== null} onClick={() => mark(p, { status: 'none' })}>
-                    <Trash2 /> Hapus
-                  </Button>
-                ) : null}
-              </div>
-            </li>
-          ))}
+                  {p.status ? (
+                    <Button size="sm" variant="ghost" className="ml-auto text-muted-foreground hover:text-destructive" disabled={busyId !== null} onClick={() => mark(p, { status: 'none' })} aria-label={`Hapus catatan ${p.name}`}>
+                      <Trash2 /> Hapus
+                    </Button>
+                  ) : null}
+                </div>
+              </li>
+            )
+          })}
         </ul>
       )}
 
