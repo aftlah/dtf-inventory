@@ -1,3 +1,4 @@
+import './env.js' // harus paling awal: memuat server/.env sebelum modul lain membaca process.env
 import express from 'express'
 import path from 'node:path'
 import fs from 'node:fs'
