@@ -6,6 +6,7 @@ import { requireAdmin, requireAuth, requireFullAccess, requireStaff } from './au
 import { pool } from './db.js'
 import { describeError } from './errors.js'
 import { schemaProblems } from './schema-check.js'
+import { testAttendanceDiscord } from './notify.js'
 import { wrap } from './util.js'
 import { attendanceRouter, purgeOldPhotos } from './routes/attendance.js'
 import { authRouter } from './routes/auth.js'
@@ -52,6 +53,15 @@ app.get(
   wrap(async (_req, res) => {
     const problems = await schemaProblems()
     res.json({ ok: problems.length === 0, problems })
+  }),
+)
+// Admin: tes pengiriman log absensi ke Discord (hasilnya ditampilkan di halaman Absensi).
+app.post(
+  '/api/system/test-attendance-discord',
+  requireAuth,
+  requireAdmin,
+  wrap(async (req, res) => {
+    res.json(await testAttendanceDiscord(req.user.name))
   }),
 )
 app.use('/api/auth', authRouter)

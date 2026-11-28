@@ -455,10 +455,46 @@ function DayRosterView() {
   )
 }
 
+/* ---------- Admin: tes log Discord ---------- */
+
+type DiscordTest = { configured: boolean; ok: boolean; detail: string }
+
+function DiscordTestButton() {
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState<DiscordTest | null>(null)
+  const run = async () => {
+    setBusy(true)
+    setResult(null)
+    try {
+      setResult(await api<DiscordTest>('/system/test-attendance-discord', { method: 'POST' }))
+    } catch (e) {
+      setResult({ configured: false, ok: false, detail: e instanceof Error ? e.message : 'Gagal menghubungi server.' })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed p-3 text-sm">
+      <Button type="button" variant="outline" size="sm" onClick={run} disabled={busy}>
+        {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
+        Tes log Discord
+      </Button>
+      {result ? (
+        <span role="status" className={result.ok ? 'text-emerald-400' : 'text-amber-300'}>
+          {result.ok ? '✅ ' : '⚠️ '}
+          {result.detail}
+        </span>
+      ) : (
+        <span className="text-muted-foreground">Khusus admin: kirim pesan uji ke channel log absensi dan lihat hasilnya di sini.</span>
+      )}
+    </div>
+  )
+}
+
 /* ---------- Halaman ---------- */
 
 export function AttendancePage() {
-  const { isStaff, isAttendanceOnly } = useAuth()
+  const { isStaff, isAdmin, isAttendanceOnly } = useAuth()
   const [tab, setTab] = useState<'me' | 'staff'>('me')
 
   // Holly/Hangaround: halaman ini satu-satunya, jadi tampilannya dibuat fokus (bukan dashboard).
@@ -474,6 +510,7 @@ export function AttendancePage() {
             : 'Absen setiap hari saat kamu masuk kota dengan melampirkan foto, atau ajukan izin dengan keterangan.'
         }
       />
+      {isAdmin ? <DiscordTestButton /> : null}
       {isStaff ? (
         <FilterTabs
           value={tab}

@@ -52,6 +52,36 @@ export function sendAttendanceDiscord(db, payload) {
   deliver(ATTENDANCE_URL, 'DTF Inventory · Absensi', db, payload, true)
 }
 
+/**
+ * Admin: kirim satu pesan uji ke webhook absensi dan laporkan hasilnya (terbaca atau tidak, ditolak atau tidak).
+ * Tidak pernah mengembalikan URL webhook-nya.
+ */
+export async function testAttendanceDiscord(byName) {
+  if (!ATTENDANCE_URL) return { configured: false, ok: false, detail: 'ATTENDANCE_DISCORD_WEBHOOK_URL kosong / tidak terbaca oleh server.' }
+  try {
+    const res = await fetch(ATTENDANCE_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        embeds: [
+          {
+            title: '✅ TES: log absensi DTF Inventory berfungsi',
+            description: `Pesan uji dari tombol "Tes log Discord" (oleh ${byName}). Abaikan, boleh dihapus.`,
+            color: 0x10b981,
+            footer: { text: 'DTF Inventory · Absensi' },
+            timestamp: new Date().toISOString(),
+          },
+        ],
+        allowed_mentions: { parse: [] },
+      }),
+    })
+    if (res.ok) return { configured: true, ok: true, detail: 'Terkirim. Cek channel Discord absensi.' }
+    return { configured: true, ok: false, status: res.status, detail: `Discord menolak (HTTP ${res.status}). ${res.status === 404 || res.status === 401 ? 'Webhook dihapus atau URL salah.' : ''}`.trim() }
+  } catch (e) {
+    return { configured: true, ok: false, detail: `Server tidak bisa menghubungi Discord: ${e.message}` }
+  }
+}
+
 // Hari (WIB) terakhir yang sudah diberi pemisah di channel absensi. Disimpan di memori:
 // setelah server restart, pemisah hari itu bisa muncul sekali lagi (tidak berbahaya).
 let lastDividerDay = ''
