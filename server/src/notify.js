@@ -95,12 +95,15 @@ function deliver(url, footerText, db, { kind, title, body, description, link, fi
   // Judul bisa diklik bila APP_URL diisi (mis. https://dtf-inventory.aftlah.my.id).
   if (APP_URL && link) embed.url = APP_URL.replace(/\/+$/, '') + link
 
-  const post = (e) =>
-    fetch(url, {
+  const post = async (e) => {
+    const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ embeds: [e], allowed_mentions: { parse: [] } }),
     })
+    // Discord menolak (webhook dihapus/salah = 401/404, terlalu sering = 429) tidak melempar error; catat supaya terlihat di log.
+    if (!res.ok) console.error(`Discord: ditolak HTTP ${res.status} (${footerText}) ${(await res.text().catch(() => '')).slice(0, 200)}`)
+  }
   const run = async () => {
     try {
       if (withDayDivider) {

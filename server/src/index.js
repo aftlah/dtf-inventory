@@ -97,6 +97,9 @@ process.on('uncaughtException', (err) => {
 const port = Number(process.env.PORT ?? 3001)
 app.listen(port, () => {
   console.log(`DTF Inventory API di http://localhost:${port}`)
+  console.log(
+    `Discord: log absensi ${process.env.ATTENDANCE_DISCORD_WEBHOOK_URL ? 'AKTIF' : 'NONAKTIF (ATTENDANCE_DISCORD_WEBHOOK_URL kosong/tidak terbaca)'}; notifikasi umum ${process.env.DISCORD_WEBHOOK_URL ? 'AKTIF' : 'NONAKTIF'}`,
+  )
   void startupChecks()
 })
 
